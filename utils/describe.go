@@ -95,6 +95,45 @@ func DescribeAppRunner(svc *apprunner.AppRunner, pattern *string) {
 
 }
 
+// ListECSClusters prints all ECS clusters in the region, sorted by name. Output format:
+//
+//	Cluster: <name>, <status>, <n> running, <n> pending, <n> services
+func ListECSClusters(svc *ecs.ECS) error {
+	var arns []*string
+	err := svc.ListClustersPages(&ecs.ListClustersInput{}, func(page *ecs.ListClustersOutput, _ bool) bool {
+		arns = append(arns, page.ClusterArns...)
+		return true
+	})
+	if err != nil {
+		return err
+	}
+
+	// DescribeClusters accepts at most 100 clusters per call
+	var clusters []*ecs.Cluster
+	for start := 0; start < len(arns); start += 100 {
+		end := start + 100
+		if end > len(arns) {
+			end = len(arns)
+		}
+		out, err := svc.DescribeClusters(&ecs.DescribeClustersInput{Clusters: arns[start:end]})
+		if err != nil {
+			return err
+		}
+		clusters = append(clusters, out.Clusters...)
+	}
+
+	sort.Slice(clusters, func(i, j int) bool {
+		return strOr(clusters[i].ClusterName, "") < strOr(clusters[j].ClusterName, "")
+	})
+	for _, c := range clusters {
+		fmt.Printf("Cluster: %s, %s, %d running, %d pending, %d services\n",
+			strOr(c.ClusterName, "None"), strOr(c.Status, "-"),
+			aws.Int64Value(c.RunningTasksCount), aws.Int64Value(c.PendingTasksCount),
+			aws.Int64Value(c.ActiveServicesCount))
+	}
+	return nil
+}
+
 func DescribeECS(svc *ecs.ECS, pattern *string) {
 	listTasksInput := &ecs.ListTasksInput{
 		Cluster: pattern,

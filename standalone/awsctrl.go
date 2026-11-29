@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -216,4 +217,24 @@ func executeAwsCtrlSGDelete(profile, groupID string) (string, error) {
 // executeAwsCtrlSetSG replaces the security groups attached to an instance.
 func executeAwsCtrlSetSG(profile, instanceID string, groupIDs []string) (string, error) {
 	return runAwsCtrl("-profile", profile, "-c", "setsg", "-t", "EC2", "-i", instanceID, "-g", strings.Join(groupIDs, ","))
+}
+
+// s3ObjectLimit caps how many objects the S3 tab lists, so a huge bucket
+// does not block the UI; narrow the list with a prefix instead.
+const s3ObjectLimit = 1000
+
+// executeAwsCtrlS3Buckets runs "describe -t S3", which lists all buckets.
+func executeAwsCtrlS3Buckets(profile string) (string, error) {
+	return runAwsCtrl("-profile", profile, "-c", "describe", "-t", "S3")
+}
+
+// executeAwsCtrlS3Objects runs "describe -t S3 -b <bucket>", listing at most
+// s3ObjectLimit objects whose keys start with prefix.
+func executeAwsCtrlS3Objects(profile, bucket, prefix string) (string, error) {
+	args := []string{"-profile", profile, "-c", "describe", "-t", "S3", "-b", bucket,
+		"-max", strconv.Itoa(s3ObjectLimit)}
+	if prefix != "" {
+		args = append(args, "-prefix", prefix)
+	}
+	return runAwsCtrl(args...)
 }

@@ -34,10 +34,13 @@ func Usage() {
 	fmt.Println("awsctrl -c appRunner -t EC2 -i <instanceid>")
 	fmt.Println("awsctrl -c up -t EC2 -i <instanceid>")
 	fmt.Println("awsctrl -c up -t appRunner -s <service arn>")
+	fmt.Println("awsctrl -c describe -t S3  (list buckets)")
+	fmt.Println("awsctrl -c describe -t S3 -b <bucketName> [-prefix <key prefix>] [-max <n>]  (list objects)")
 	fmt.Println("awsctrl -c S3download -b <bucketName> -t <localdir>")
 	fmt.Println("awsctrl -c S3upload -b <bucketName> -f <localfile>")
 	fmt.Println("awsctrl -c S3upload -b <bucketName> -t <localdir>")
-	fmt.Println("awsctrl -c describe -t ECS -n <cluster>")
+	fmt.Println("awsctrl -c describe -t ECS               (list clusters)")
+	fmt.Println("awsctrl -c describe -t ECS -n <cluster>  (list task ARNs in a cluster)")
 	fmt.Println("awsctrl -c describe -t Batch [-n <job queue>]")
 	fmt.Println("awsctrl -c up|down -t Batch -n <compute environment>")
 	fmt.Println("awsctrl -c submit -t Batch -n <job queue> -jobdef <job definition[:revision]> [-jobname <name>]")
@@ -70,6 +73,8 @@ type Options struct {
 	serviceArn    *string
 	instansString *string
 	bucketName    *string
+	prefix        *string
+	max           *int64
 	pattern       *string
 	name          *string
 	file          *string
@@ -100,7 +105,7 @@ func OptionParse() Options {
 	Options.profile = flag.String("profile", "default", "Specifiy Credential profile")
 	Options.region = flag.String("region", "ap-northeast-1", "Specify AWS region")
 	Options.cmd = flag.String("c", "describe", "command : describe | up |down | S3download | AMI |exec | cfn | submit")
-	Options.target = flag.String("t", "EC2", "target : EC2 | appRunner | local dir | ECS | Batch | SecurityGroup | IAM | Subnet")
+	Options.target = flag.String("t", "EC2", "target : EC2 | appRunner | local dir | ECS | Batch | SecurityGroup | IAM | Subnet | S3")
 	Options.pattern = flag.String("p", "", "regression pattern for Names of Tag")
 	Options.file = flag.String("f", "", "upload file name")
 	Options.name = flag.String("n", "", "cluster name / Batch: job queue or compute environment / sgcreate: group name / detail -t IAM: role name")
@@ -112,6 +117,8 @@ func OptionParse() Options {
 	Options.serviceArn = flag.String("s", "", "service arn")
 	Options.instansString = flag.String("i", "", "instance id")
 	Options.bucketName = flag.String("b", "", "bucket name")
+	Options.max = flag.Int64("max", 0, "describe -t S3 -b: list at most this many objects (0 = all)")
+	Options.prefix = flag.String("prefix", "", "describe -t S3: only list keys starting with this prefix")
 
 	Options.ec2type = flag.String("ec2type", "t2.micro", "instance type")
 	Options.keyPair = flag.String("key", "", "key pair name")
@@ -270,7 +277,14 @@ func main() {
 
 		} else if *Options.target == "ECS" {
 			svc := ecs.New(sess, aws.NewConfig().WithRegion(*Options.region))
-			utils.DescribeECS(svc, Options.name)
+			if *Options.name == "" {
+				if err := utils.ListECSClusters(svc); err != nil {
+					fmt.Println("Error: " + err.Error())
+					os.Exit(1)
+				}
+			} else {
+				utils.DescribeECS(svc, Options.name)
+			}
 
 		} else if *Options.target == "Batch" {
 			svc := batch.New(sess, aws.NewConfig().WithRegion(*Options.region))
@@ -290,6 +304,18 @@ func main() {
 		} else if strings.EqualFold(*Options.target, "Subnet") {
 			svc := ec2.New(sess, aws.NewConfig().WithRegion(*Options.region))
 			if err := utils.DescribeSubnets(svc, *Options.vpcID); err != nil {
+				fmt.Println("Error: " + err.Error())
+				os.Exit(1)
+			}
+
+		} else if *Options.target == "S3" {
+			var err error
+			if *Options.bucketName == "" {
+				err = utils.ListBuckets(s3.New(sess, aws.NewConfig().WithRegion(*Options.region)))
+			} else {
+				err = utils.ListObjects(sess, *Options.region, *Options.bucketName, *Options.prefix, *Options.max)
+			}
+			if err != nil {
 				fmt.Println("Error: " + err.Error())
 				os.Exit(1)
 			}

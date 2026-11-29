@@ -316,3 +316,50 @@ func parseBatchOutput(output string) ([]model.BatchComputeEnv, []model.BatchJobQ
 	}
 	return envs, queues, jobs
 }
+
+// parseS3Buckets parses the output of "awsctrl -c describe -t S3"
+// (see utils/s3.go). Expected lines look like:
+//
+//	Bucket: 2024-05-01T09:00:00Z, my-bucket
+func parseS3Buckets(output string) []model.S3Bucket {
+	var list []model.S3Bucket
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "Bucket:") {
+			continue
+		}
+		p := strings.SplitN(strings.TrimPrefix(trimmed, "Bucket:"), ",", 2)
+		if len(p) != 2 {
+			continue
+		}
+		list = append(list, model.S3Bucket{Created: strings.TrimSpace(p[0]), Name: strings.TrimSpace(p[1])})
+	}
+	return list
+}
+
+// parseS3Objects parses the output of "awsctrl -c describe -t S3 -b <bucket>"
+// (see utils/s3.go). Expected lines look like:
+//
+//	Object: 10240, 2026-11-20T08:15:00Z, STANDARD, uploads/a b, c.mp3
+//	Truncated: true
+//
+// The key is last and is kept as-is (it may contain commas and spaces).
+func parseS3Objects(output string) (objs []model.S3Object, truncated bool) {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.HasPrefix(line, "Truncated: true") {
+			truncated = true
+			continue
+		}
+		if !strings.HasPrefix(line, "Object: ") {
+			continue
+		}
+		p := strings.SplitN(strings.TrimPrefix(line, "Object: "), ", ", 4)
+		if len(p) != 4 {
+			continue
+		}
+		size, _ := strconv.ParseInt(p[0], 10, 64)
+		objs = append(objs, model.S3Object{Size: size, LastModified: p[1], StorageClass: p[2], Key: p[3]})
+	}
+	return objs, truncated
+}

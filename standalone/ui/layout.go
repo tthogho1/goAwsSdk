@@ -49,6 +49,9 @@ func LayoutTopBar(gtx layout.Context, th *material.Theme, s *AppState) layout.Di
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return tabButton(gtx, th, &s.TabSubnetBtn, "Subnets", s.ActiveTab == TabSubnet)
 					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return tabButton(gtx, th, &s.TabS3Btn, "S3", s.ActiveTab == TabS3)
+					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body1(th, "Profile: ")
@@ -68,27 +71,35 @@ func LayoutTopBar(gtx layout.Context, th *material.Theme, s *AppState) layout.Di
 						return layout.Dimensions{Size: image.Point{X: gtx.Constraints.Max.X, Y: gtx.Constraints.Min.Y}}
 					}),
 				}
-				if s.ActiveTab == TabBatch || s.ActiveTab == TabSubnet {
-					refreshBtn := &s.BatchRefreshBtn
-					if s.ActiveTab == TabSubnet {
-						refreshBtn = &s.SubnetRefreshBtn
+				if s.ActiveTab == TabBatch || s.ActiveTab == TabSubnet || s.ActiveTab == TabS3 {
+					// filterBox draws a labelled single-line editor that submits on Enter
+					filterBox := func(label string, ed *widget.Editor, hint string) {
 						children = append(children,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return material.Body1(th, "VPC: ").Layout(gtx)
+								return material.Body1(th, label).Layout(gtx)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X = gtx.Dp(unit.Dp(200))
 								gtx.Constraints.Max.X = gtx.Dp(unit.Dp(200))
-								s.SubnetVpcEd.SingleLine = true
-								s.SubnetVpcEd.Submit = true
-								ed := material.Editor(th, &s.SubnetVpcEd, "vpc-... (empty = all)")
+								ed.SingleLine = true
+								ed.Submit = true
+								e := material.Editor(th, ed, hint)
 								return widget.Border{
 									Color: color.NRGBA{R: 180, G: 180, B: 180, A: 255}, Width: unit.Dp(1), CornerRadius: unit.Dp(2),
 								}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return layout.UniformInset(unit.Dp(4)).Layout(gtx, ed.Layout)
+									return layout.UniformInset(unit.Dp(4)).Layout(gtx, e.Layout)
 								})
 							}),
 						)
+					}
+					refreshBtn := &s.BatchRefreshBtn
+					switch s.ActiveTab {
+					case TabSubnet:
+						refreshBtn = &s.SubnetRefreshBtn
+						filterBox("VPC: ", &s.SubnetVpcEd, "vpc-... (empty = all)")
+					case TabS3:
+						refreshBtn = &s.S3RefreshBtn
+						filterBox("Prefix: ", &s.S3PrefixEd, "key prefix + Enter")
 					}
 					children = append(children,
 						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
@@ -1378,5 +1389,159 @@ func LayoutBatchView(gtx layout.Context, th *material.Theme, s *AppState) layout
 		return material.List(th, &s.BatchList).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 			return rows[i](gtx)
 		})
+	})
+}
+
+// formatSize renders a byte count as B / KB / MB / ... (1024-based)
+func formatSize(n int64) string {
+	const unitSize = 1024
+	if n < unitSize {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unitSize), 0
+	for m := n / unitSize; m >= unitSize; m /= unitSize {
+		div *= unitSize
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// s3Date shortens an RFC3339 timestamp to "YYYY-MM-DD HH:MM:SS" for display
+func s3Date(t string) string {
+	t = strings.Replace(t, "T", " ", 1)
+	if len(t) >= 19 {
+		return t[:19]
+	}
+	return t
+}
+
+// LayoutS3View draws the S3 tab: buckets on the left (click one to list its
+// objects) and the objects of the selected bucket on the right. Each pane
+// scrolls on its own.
+func LayoutS3View(gtx layout.Context, th *material.Theme, s *AppState) layout.Dimensions {
+	s.S3BucketList.Axis = layout.Vertical
+	s.S3ObjectList.Axis = layout.Vertical
+
+	cell := func(text string, width unit.Dp) batchCell { return batchCell{text: text, width: width} }
+	gray := color.NRGBA{R: 110, G: 110, B: 110, A: 255}
+	headerBg := color.NRGBA{R: 230, G: 230, B: 230, A: 255}
+
+	title := func(text string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(2), Left: unit.Dp(4)}.Layout(gtx, material.H6(th, text).Layout)
+		}
+	}
+	note := func(text string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(4)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th, text)
+				lbl.Color = gray
+				return lbl.Layout(gtx)
+			})
+		}
+	}
+	header := func(cells ...batchCell) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return drawRowBackground(gtx, headerBg, func(gtx layout.Context) layout.Dimensions {
+				return drawCellRow(gtx, th, true, cells)
+			})
+		}
+	}
+	list := func(l *widget.List, rows []layout.Widget) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return material.List(th, l).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return rows[i](gtx)
+			})
+		}
+	}
+
+	// Left pane: buckets
+	var bucketRows []layout.Widget
+	if !s.S3Loaded {
+		bucketRows = append(bucketRows, note("Press Refresh to load S3 buckets."))
+	} else {
+		bucketRows = append(bucketRows,
+			title(fmt.Sprintf("Buckets (%d)", len(s.S3Buckets))),
+			note("Click a bucket to list its objects."),
+			header(cell("Name", 0), cell("Created", 90)))
+		for i, b := range s.S3Buckets {
+			if i >= len(s.S3BucketBtns) {
+				break
+			}
+			btn := &s.S3BucketBtns[i]
+			selected := b.Name == s.S3SelectedBucket
+			created := s3Date(b.Created)
+			if len(created) >= 10 {
+				created = created[:10]
+			}
+			cells := []batchCell{cell(b.Name, 0), cell(created, 90)}
+			bucketRows = append(bucketRows, func(gtx layout.Context) layout.Dimensions {
+				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					if selected {
+						return drawRowBackground(gtx, color.NRGBA{R: 220, G: 235, B: 255, A: 255}, func(gtx layout.Context) layout.Dimensions {
+							return drawCellRow(gtx, th, true, cells)
+						})
+					}
+					return drawCellRow(gtx, th, false, cells)
+				})
+			})
+		}
+	}
+
+	// Right pane: objects of the selected bucket
+	var objectRows []layout.Widget
+	if s.S3SelectedBucket == "" {
+		if s.S3Loaded {
+			objectRows = append(objectRows, note("Select a bucket on the left."))
+		}
+	} else {
+		var total int64
+		for _, o := range s.S3Objects {
+			total += o.Size
+		}
+		t := "Objects: " + s.S3SelectedBucket
+		if s.S3LoadedPrefix != "" {
+			t += " / " + s.S3LoadedPrefix
+		}
+		count := fmt.Sprintf("%d", len(s.S3Objects))
+		if s.S3Truncated {
+			count += "+"
+		}
+		objectRows = append(objectRows,
+			title(fmt.Sprintf("%s (%s, %s)", t, count, formatSize(total))),
+			header(cell("Key", 0), cell("Size", 90), cell("Last Modified", 160), cell("Class", 110)))
+		if len(s.S3Objects) == 0 {
+			objectRows = append(objectRows, note("(no objects)"))
+		}
+		for _, o := range s.S3Objects {
+			cells := []batchCell{cell(o.Key, 0), cell(formatSize(o.Size), 90), cell(s3Date(o.LastModified), 160), cell(o.StorageClass, 110)}
+			objectRows = append(objectRows, func(gtx layout.Context) layout.Dimensions {
+				return drawCellRow(gtx, th, false, cells)
+			})
+		}
+		if s.S3Truncated {
+			objectRows = append(objectRows, note("Only the first objects are shown. Enter a Prefix to narrow the list."))
+		}
+	}
+
+	return layout.UniformInset(unit.Dp(4)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				w := gtx.Dp(unit.Dp(320))
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+				gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
+				return list(&s.S3BucketList, bucketRows)(gtx)
+			}),
+			// vertical divider between the panes
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				size := image.Pt(gtx.Dp(unit.Dp(1)), gtx.Constraints.Max.Y)
+				defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
+				paint.ColorOp{Color: color.NRGBA{R: 200, G: 200, B: 200, A: 255}}.Add(gtx.Ops)
+				paint.PaintOp{}.Add(gtx.Ops)
+				return layout.Dimensions{Size: size}
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Flexed(1, list(&s.S3ObjectList, objectRows)),
+		)
 	})
 }

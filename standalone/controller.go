@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/atotto/clipboard"
 
@@ -292,6 +293,77 @@ func handleBatchRefresh(state *ui.AppState) {
 	}
 	if len(envs) == 0 && len(queues) == 0 && state.ErrMsg == "" {
 		state.InfoMsg = "No AWS Batch compute environments or job queues found"
+	}
+}
+
+// handleS3Refresh reloads the bucket list. The selected bucket's objects are
+// reloaded too if the bucket still exists.
+func handleS3Refresh(state *ui.AppState) {
+	profile := strings.TrimSpace(state.SelectedProfile)
+	if profile == "" {
+		state.ErrMsg = "Please select a profile"
+		state.InfoMsg = ""
+		return
+	}
+
+	output, err := executeAwsCtrlS3Buckets(profile)
+	if err != nil {
+		state.ErrMsg = fmt.Sprintf("S3 bucket list error: %v", err)
+		state.InfoMsg = ""
+		return
+	}
+	buckets := parseS3Buckets(output)
+	state.S3Buckets = buckets
+	state.S3BucketBtns = make([]widget.Clickable, len(buckets))
+	state.S3Loaded = true
+	state.ErrMsg = ""
+	state.InfoMsg = ""
+
+	selected := state.S3SelectedBucket
+	state.S3SelectedBucket = ""
+	state.S3Objects = nil
+	state.S3Truncated = false
+	for _, b := range buckets {
+		if b.Name == selected {
+			handleS3SelectBucket(state, selected)
+			return
+		}
+	}
+	if len(buckets) == 0 {
+		state.InfoMsg = "No S3 buckets found"
+	}
+}
+
+// handleS3SelectBucket lists the objects of a bucket whose keys start with
+// the prefix in the S3 tab's filter box.
+func handleS3SelectBucket(state *ui.AppState, bucket string) {
+	profile := strings.TrimSpace(state.SelectedProfile)
+	if profile == "" {
+		state.ErrMsg = "Please select a profile"
+		state.InfoMsg = ""
+		return
+	}
+
+	prefix := strings.TrimSpace(state.S3PrefixEd.Text())
+	output, err := executeAwsCtrlS3Objects(profile, bucket, prefix)
+	if err != nil {
+		state.ErrMsg = fmt.Sprintf("S3 object list error: %v", err)
+		state.InfoMsg = ""
+		return
+	}
+	state.S3Objects, state.S3Truncated = parseS3Objects(output)
+	state.S3SelectedBucket = bucket
+	state.S3LoadedPrefix = prefix
+	state.S3ObjectList.Position = layout.Position{}
+	state.ErrMsg = ""
+	state.InfoMsg = ""
+	if state.S3Truncated {
+		state.InfoMsg = fmt.Sprintf("Showing the first %d objects; enter a Prefix to narrow the list", s3ObjectLimit)
+	} else if len(state.S3Objects) == 0 {
+		state.InfoMsg = "No objects found in " + bucket
+		if prefix != "" {
+			state.InfoMsg += " with prefix " + prefix
+		}
 	}
 }
 
