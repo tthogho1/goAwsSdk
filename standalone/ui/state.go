@@ -23,15 +23,17 @@ const (
 	TabEC2 = iota
 	TabBatch
 	TabSubnet
+	TabS3
 )
 
 // AppState is a struct that centrally manages the UI and data state
 type AppState struct {
 	// View tabs
-	ActiveTab    int // TabEC2 | TabBatch | TabSubnet
+	ActiveTab    int // TabEC2 | TabBatch | TabSubnet | TabS3
 	TabEC2Btn    widget.Clickable
 	TabBatchBtn  widget.Clickable
 	TabSubnetBtn widget.Clickable
+	TabS3Btn     widget.Clickable
 
 	// Instance data
 	Instances      []model.Instance
@@ -143,6 +145,19 @@ type AppState struct {
 	SubnetLoadedVpc  string        // VPC filter used for the shown list ("" = all)
 	Subnets          []model.Subnet
 	SubnetList       widget.List
+
+	// S3 view (TabS3): bucket list on the left, objects of the selected bucket on the right
+	S3RefreshBtn     widget.Clickable
+	S3Loaded         bool // false until the first load, so the tab loads on first open
+	S3Buckets        []model.S3Bucket
+	S3BucketBtns     []widget.Clickable // parallel to S3Buckets; click to list objects
+	S3SelectedBucket string             // bucket whose objects are shown
+	S3PrefixEd       widget.Editor      // optional key prefix filter
+	S3LoadedPrefix   string             // prefix used for the shown objects
+	S3Objects        []model.S3Object
+	S3Truncated      bool // more objects exist than were listed
+	S3BucketList     widget.List
+	S3ObjectList     widget.List
 
 	// Header status filter menu
 	HeaderStatusBtn      widget.Clickable

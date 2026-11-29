@@ -131,6 +131,34 @@ func run(w *app.Window, state *ui.AppState) error {
 				}
 			}
 
+			if state.TabS3Btn.Clicked(gtx) && state.ActiveTab != ui.TabS3 {
+				state.ActiveTab = ui.TabS3
+				state.ErrMsg, state.InfoMsg = "", ""
+				if !state.S3Loaded {
+					handleS3Refresh(state)
+				}
+			}
+
+			// S3 view: Refresh, bucket click, or Enter in the prefix box
+			if state.S3RefreshBtn.Clicked(gtx) {
+				handleS3Refresh(state)
+			}
+			for i := range state.S3BucketBtns {
+				if state.S3BucketBtns[i].Clicked(gtx) && i < len(state.S3Buckets) {
+					handleS3SelectBucket(state, state.S3Buckets[i].Name)
+					break // the handler may replace the button slice
+				}
+			}
+			for {
+				ev, ok := state.S3PrefixEd.Update(gtx)
+				if !ok {
+					break
+				}
+				if _, ok := ev.(widget.SubmitEvent); ok && state.S3SelectedBucket != "" {
+					handleS3SelectBucket(state, state.S3SelectedBucket)
+				}
+			}
+
 			// Subnets view: Refresh button or Enter in the VPC filter box
 			if state.SubnetRefreshBtn.Clicked(gtx) {
 				handleSubnetRefresh(state)
@@ -252,6 +280,17 @@ func run(w *app.Window, state *ui.AppState) error {
 					message,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return ui.LayoutBatchView(gtx, th, state)
+					}),
+				)
+				e.Frame(gtx.Ops)
+				continue
+			}
+			if state.ActiveTab == ui.TabS3 {
+				layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					topBar,
+					message,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return ui.LayoutS3View(gtx, th, state)
 					}),
 				)
 				e.Frame(gtx.Ops)
