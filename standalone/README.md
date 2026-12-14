@@ -52,6 +52,16 @@ opening alongside the app, build with the `-ldflags="-H=windowsgui"` flag:
 go build -ldflags="-H=windowsgui" -o ec2viewer.exe .
 ```
 
+The Windows icon comes from `icon.png` (currently a placeholder), embedded by
+the committed `rsrc_windows_*.syso` files, which `go build` picks up
+automatically. After changing `icon.png`, regenerate them:
+
+```bash
+go install github.com/tc-hib/go-winres@latest
+go-winres simply --arch amd64,arm64 --manifest none --icon icon.png \
+  --product-name EC2Viewer --file-description EC2Viewer --original-filename ec2viewer.exe
+```
+
 ## Usage
 
 1. Launch the app
