@@ -314,9 +314,6 @@ func run(w *app.Window, state *ui.AppState) error {
 					return ui.LayoutSearchBar(gtx, th, state)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return ui.LayoutCostPanel(gtx, th, state)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return ui.LayoutDetailPanel(gtx, th, state)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -332,6 +329,8 @@ func run(w *app.Window, state *ui.AppState) error {
 					return ui.LayoutFooter(gtx, th, state)
 				}),
 			)
+			// Cost popup is drawn last so it sits on top of the EC2 view
+			ui.LayoutCostPopup(gtx, th, state)
 
 			e.Frame(gtx.Ops)
 		}

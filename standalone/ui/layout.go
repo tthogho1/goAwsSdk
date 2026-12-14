@@ -617,66 +617,104 @@ func LayoutFooter(gtx layout.Context, th *material.Theme, s *AppState) layout.Di
 	})
 }
 
-// LayoutCostPanel draws a panel showing per-service AWS cost and a total
-func LayoutCostPanel(gtx layout.Context, th *material.Theme, s *AppState) layout.Dimensions {
+// LayoutCostPopup draws the per-service AWS cost as a modal popup centered
+// over the whole window. A dimmed backdrop blocks clicks to the view below;
+// clicking the backdrop or the Close button dismisses it.
+func LayoutCostPopup(gtx layout.Context, th *material.Theme, s *AppState) layout.Dimensions {
 	if !s.CostPanelOpen {
 		return layout.Dimensions{}
 	}
-	for s.CostCloseBtn.Clicked(gtx) {
+	if s.CostCloseBtn.Clicked(gtx) || s.CostScrim.Clicked(gtx) {
 		s.CostPanelOpen = false
+		return layout.Dimensions{}
 	}
-	return drawRowBackground(gtx, color.NRGBA{R: 250, G: 250, B: 235, A: 255}, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			var children []layout.FlexChild
+	s.CostCard.Clicked(gtx) // drain: clicks on the card body do nothing
+	s.CostList.Axis = layout.Vertical
 
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	full := gtx.Constraints.Max
+	gtx.Constraints.Min = full
+	return layout.Stack{}.Layout(gtx,
+		// Backdrop: dims the window and captures pointer input
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.CostScrim.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				paint.FillShape(gtx.Ops, color.NRGBA{A: 110}, clip.Rect{Max: sz}.Op())
+				return layout.Dimensions{Size: sz}
+			})
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				w := gtx.Dp(unit.Dp(520))
+				if w > full.X-gtx.Dp(unit.Dp(32)) {
+					w = full.X - gtx.Dp(unit.Dp(32))
+				}
+				h := full.Y * 3 / 4
+				gtx.Constraints = layout.Exact(image.Pt(w, h))
+				return s.CostCard.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layoutCostCard(gtx, th, s)
+				})
+			})
+		}),
+	)
+}
+
+// layoutCostCard draws the popup card: title + Close, scrollable service list, total
+func layoutCostCard(gtx layout.Context, th *material.Theme, s *AppState) layout.Dimensions {
+	sz := gtx.Constraints.Min
+	r := gtx.Dp(unit.Dp(8))
+	paint.FillShape(gtx.Ops, color.NRGBA{R: 250, G: 250, B: 235, A: 255},
+		clip.UniformRRect(image.Rectangle{Max: sz}, r).Op(gtx.Ops))
+
+	return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						title := "AWS Cost"
 						if s.CostPeriod != "" {
 							title = title + " (" + s.CostPeriod + ")"
 						}
-						lbl := material.Body1(th, title)
-						lbl.Font.Weight = font.Bold
+						lbl := material.H6(th, title)
+						lbl.MaxLines = 1
 						return lbl.Layout(gtx)
 					}),
-					layout.Flexed(1, layout.Spacer{}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						btn := material.Button(th, &s.CostCloseBtn, "Close")
-						btn.Inset = layout.UniformInset(unit.Dp(4))
+						btn.Inset = layout.UniformInset(unit.Dp(6))
 						return btn.Layout(gtx)
 					}),
 				)
-			}))
-
-			for _, entry := range s.CostEntries {
-				service := entry.Service
-				amount := entry.Amount
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Dp(unit.Dp(300))
-							lbl := material.Body2(th, service)
-							lbl.MaxLines = 1
-							return lbl.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th, "$"+amount)
-							lbl.MaxLines = 1
-							return lbl.Layout(gtx)
-						}),
-					)
-				}))
-			}
-
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if len(s.CostEntries) == 0 {
+					return material.Body2(th, "No cost data for this period").Layout(gtx)
+				}
+				return material.List(th, &s.CostList).Layout(gtx, len(s.CostEntries), func(gtx layout.Context, i int) layout.Dimensions {
+					entry := s.CostEntries[i]
+					return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th, entry.Service)
+								lbl.MaxLines = 1
+								return lbl.Layout(gtx)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th, "$"+entry.Amount)
+								lbl.MaxLines = 1
+								return lbl.Layout(gtx)
+							}),
+						)
+					})
+				})
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body1(th, fmt.Sprintf("Total: $%.2f", s.CostTotal))
 				lbl.Font.Weight = font.Bold
 				return lbl.Layout(gtx)
-			}))
-
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
+			}),
+		)
 	})
 }
 
