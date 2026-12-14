@@ -69,6 +69,9 @@ type AppState struct {
 	CostBtn       widget.Clickable
 	CostPanelOpen bool
 	CostCloseBtn  widget.Clickable
+	CostScrim     widget.Clickable // dimmed backdrop behind the popup; clicking it closes the popup
+	CostCard      widget.Clickable // swallows clicks on the popup card so they don't reach the backdrop
+	CostList      widget.List
 	CostEntries   []model.CostEntry
 	CostTotal     float64
 	CostPeriod    string
